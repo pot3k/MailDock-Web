@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('mailbox', {
   remove: (id) => ipcRenderer.send('account:remove', id),
   rename: (id, name) => ipcRenderer.send('account:rename', id, name),
   toggleSettings: () => ipcRenderer.send('settings:toggle'),
+  setSidebarRevealed: (on) => ipcRenderer.send('sidebar:reveal', on),
   setSetting: (key, value) => ipcRenderer.send('settings:set', key, value),
   settingsAction: (action) => ipcRenderer.send('settings:action', action),
   openApp: (name) => ipcRenderer.send('apps:open', name),

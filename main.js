@@ -6,6 +6,8 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 
 const SIDEBAR_WIDTH = 68;
+// While the sidebar is auto-hidden, this strip at the window's left edge is what the pointer reaches to bring it back.
+const EDGE_WIDTH = 6;
 // Every account is "user 0" of its own session, so the same URLs work for all of them.
 const GMAIL_URL = 'https://mail.google.com/mail/u/0/';
 const SIGNIN_URL = `https://accounts.google.com/ServiceLogin?service=mail&continue=${encodeURIComponent(GMAIL_URL)}`;
@@ -92,6 +94,7 @@ const pendingActions = new Map(); // requestId -> { resolve, timer, wc }
 const liveNotifications = new Set(); // keeps notifications referenced so their click handlers survive
 let activeId = null;
 let settingsOpen = false; // the settings page is showing instead of a Gmail view
+let sidebarRevealed = false; // the pointer is on the auto-hidden sidebar, reported by the sidebar page
 
 // ---------------------------------------------------------------- single instance + mailto
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -394,11 +397,15 @@ function createView(account) {
   return view;
 }
 
+// With the sidebar hidden, Gmail takes the space beside it and keeps only the edge strip.
+const sidebarShown = () => !settings.autoHideSidebar || settingsOpen || sidebarRevealed;
+
 function layoutActive() {
   const view = views.get(activeId);
   if (!view || !win) return;
   const { width, height } = win.getContentBounds();
-  view.setBounds({ x: SIDEBAR_WIDTH, y: 0, width: Math.max(0, width - SIDEBAR_WIDTH), height });
+  const left = sidebarShown() ? SIDEBAR_WIDTH : EDGE_WIDTH;
+  view.setBounds({ x: left, y: 0, width: Math.max(0, width - left), height });
 }
 
 function detachActive() {
@@ -785,6 +792,7 @@ function snapshot() {
       theme: settings.theme,
       trayIcon: settings.trayIcon,
       unreadBadges: settings.unreadBadges,
+      autoHideSidebar: settings.autoHideSidebar,
       taskbarBadge: settings.taskbarBadge,
       notifications: settings.notifications,
       notifyMode: settings.notifyMode,
@@ -823,6 +831,7 @@ const settings = {
   theme: 'system', // system | dark | light
   trayIcon: true,
   unreadBadges: true, // the account buttons in the sidebar
+  autoHideSidebar: true, // the sidebar hides until the pointer reaches the window's left edge (see sidebarShown)
   taskbarBadge: true, // the total on the taskbar icon (the dock or launcher elsewhere)
   menuBar: true, // shown until the user presses Alt, which toggles it
 };
@@ -980,6 +989,22 @@ function setUnreadBadges(on) {
   settings.unreadBadges = Boolean(on);
   saveSettings();
   pushState();
+}
+
+// Turning auto-hide off shows the sidebar at once; turning it on hides it again unless the pointer is on it.
+function setAutoHideSidebar(on) {
+  settings.autoHideSidebar = Boolean(on);
+  saveSettings();
+  layoutActive();
+  pushState();
+}
+
+// The sidebar page reports when the pointer moves onto or off the auto-hidden sidebar; Gmail moves to match.
+function setSidebarRevealed(on) {
+  const next = Boolean(on);
+  if (next === sidebarRevealed) return;
+  sidebarRevealed = next;
+  layoutActive();
 }
 
 // The menu bar is shown by default; pressing Alt on its own hides it, and pressing it again brings it back.
@@ -1441,6 +1466,7 @@ ipcMain.on('account:remove', (_e, id) => {
 // Sidebar page only: these change mail, so ignore any other sender
 const fromShell = (e) => win && !win.isDestroyed() && e.sender === win.webContents;
 ipcMain.on('settings:toggle', (e) => fromShell(e) && toggleSettings());
+ipcMain.on('sidebar:reveal', (e, shown) => fromShell(e) && setSidebarRevealed(shown));
 // Sidebar app launcher: the page sends a name, never a URL, so it can only open what the menu can.
 ipcMain.on('apps:open', (e, name) => {
   if (!fromShell(e)) return;
@@ -1454,6 +1480,7 @@ ipcMain.on('settings:set', (e, key, value) => {
   else if (key === 'theme') setTheme(value);
   else if (key === 'trayIcon') setTrayIcon(value);
   else if (key === 'unreadBadges') setUnreadBadges(value);
+  else if (key === 'autoHideSidebar') setAutoHideSidebar(value);
   else if (key === 'taskbarBadge') setSetting('taskbarBadge', value);
   else if (key === 'notifications') setSetting('notifications', value);
   else if (key === 'notifyMode') setNotifyMode(value);

@@ -97,10 +97,19 @@
     .setting.sound .pick[aria-pressed='true'] .dot { border: 6px solid var(--accent); }
     .setting.sound .pick[aria-pressed='true'] .name { color: var(--accent); }
     .setting.sound .pick:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+
+    /* Auto-hide sidebar (body.autohide). When the sidebar is hidden, only the 6px strip #edge at the left
+       edge is left for the pointer to reach, and Gmail sits beside it (main.js sets that). The sidebar and
+       the strip are no-drag so the pointer's movement reaches the page. */
+    #edge { display: none; position: fixed; left: 0; top: 0; bottom: 0; width: 6px; -webkit-app-region: no-drag; }
+    body.autohide #list { -webkit-app-region: no-drag; }
+    body.sidebar-hidden #list { display: none; }
+    body.sidebar-hidden #edge { display: block; }
   </style>
 </head>
 <body>
   <div id="list"></div>
+  <div id="edge" aria-hidden="true"></div>
   <section id="settings">
     <header><h1>Settings</h1></header>
     <div class="body">
@@ -269,6 +278,7 @@
           },
           { name: 'Enable System Tray Icon', desc: 'Show MailDock Web in the system tray. When off, closing the window minimizes it to the taskbar instead.', key: 'trayIcon' },
           { name: 'Show Unread Badges', desc: 'Show unread counts on the account buttons in the sidebar. The taskbar icon has its own switch under General.', key: 'unreadBadges' },
+          { name: 'Auto-Hide Sidebar', desc: 'Hide the sidebar until the pointer moves to the left edge of the window, which gives Gmail the full width. Settings always shows the sidebar.', key: 'autoHideSidebar' },
           { name: 'Edit Custom CSS', desc: 'Open custom.css in your editor. It is applied to Gmail in every account, and saving it applies the changes.', button: 'Open', run: () => window.mailbox.settingsAction('editCss') },
           { name: 'Reload Custom CSS', desc: 'Apply custom.css again now.', button: 'Reload', run: () => window.mailbox.settingsAction('reloadCss') },
         ],
@@ -628,9 +638,37 @@
       window.mailbox.setOverlay(c.toDataURL('image/png'), total);
     }
 
+    // Auto-hide sidebar: while the setting is on, the sidebar is hidden until the pointer reaches the strip at
+    // the window's left edge, and it hides again when the pointer leaves it. Settings is drawn beside the
+    // sidebar, so the sidebar stays while Settings is open. main.js moves the Gmail view to make room.
+    const edge = document.getElementById('edge');
+    let revealed = false;
+    let hideTimer = null;
+    function applySidebar(state) {
+      const auto = Boolean(state.settings.autoHideSidebar);
+      document.body.classList.toggle('autohide', auto);
+      document.body.classList.toggle('sidebar-hidden', auto && !state.settingsOpen && !revealed);
+    }
+    function setRevealed(on) {
+      if (revealed === on) return;
+      revealed = on;
+      window.mailbox.setSidebarRevealed(on);
+      if (lastState) applySidebar(lastState);
+    }
+    edge.addEventListener('mouseenter', () => {
+      clearTimeout(hideTimer);
+      setRevealed(true);
+    });
+    list.addEventListener('mouseenter', () => clearTimeout(hideTimer));
+    list.addEventListener('mouseleave', () => {
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => setRevealed(false), 300);
+    });
+
     let lastTotal = -1;
     function handle(state) {
       render(state);
+      applySidebar(state);
       if (state.total !== lastTotal) {
         lastTotal = state.total;
         drawOverlay(state.total);
