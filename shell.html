@@ -98,6 +98,17 @@
     .setting.sound .pick[aria-pressed='true'] .name { color: var(--accent); }
     .setting.sound .pick:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 
+    /* Sidebar colour: a hue and saturation wheel, a brightness slider, the hex value and a reset. */
+    .colorpick { flex: none; display: flex; flex-direction: column; align-items: stretch; gap: 10px; width: 220px; }
+    .colorpick canvas { display: block; width: 220px; height: 220px; cursor: crosshair; touch-action: none; }
+    .colorpick canvas:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+    .colorpick .controls { display: flex; align-items: center; gap: 8px; }
+    .colorpick .controls input[type='range'] { flex: 1; min-width: 0; accent-color: var(--accent); }
+    .colorpick .swatch { flex: none; width: 26px; height: 26px; border-radius: 6px; border: 1px solid var(--line); }
+    .colorpick .hex { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; font-size: 13px; font-family: ui-monospace, Consolas, monospace; }
+    .colorpick .hex:focus, .colorpick .controls input[type='range']:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+    .colorpick .action { flex: none; align-self: flex-start; }
+
     /* Auto-hide sidebar (body.autohide). When the sidebar is hidden, only the 6px strip #edge at the left
        edge is left for the pointer to reach, and Gmail sits beside it (main.js sets that). The sidebar and
        the strip are no-drag so the pointer's movement reaches the page. */
@@ -279,6 +290,7 @@
           { name: 'Enable System Tray Icon', desc: 'Show MailDock Web in the system tray. When off, closing the window minimizes it to the taskbar instead.', key: 'trayIcon' },
           { name: 'Show Unread Badges', desc: 'Show unread counts on the account buttons in the sidebar. The taskbar icon has its own switch under General.', key: 'unreadBadges' },
           { name: 'Auto-Hide Sidebar', desc: 'Hide the sidebar until the pointer moves to the left edge of the window, which gives Gmail the full width. Settings always shows the sidebar.', key: 'autoHideSidebar' },
+          { render: renderSidebarColor },
           { name: 'Edit Custom CSS', desc: 'Open custom.css in your editor. It is applied to Gmail in every account, and saving it applies the changes.', button: 'Open', run: () => window.mailbox.settingsAction('editCss') },
           { name: 'Reload Custom CSS', desc: 'Apply custom.css again now.', button: 'Reload', run: () => window.mailbox.settingsAction('reloadCss') },
         ],
@@ -311,6 +323,8 @@
       // A redraw would wipe a time that is half typed (they come with every unread-count change),
       // so wait until the box loses focus; its blur handler redraws.
       if (document.activeElement?.matches?.("#settings input[type='time']")) return;
+      // Same for a drag on the colour wheel: its pointer-up sends the colour and redraws.
+      if (wheelDragging) return;
       // Redrawing drops keyboard focus, so remember which control had it.
       const focused = document.activeElement?.dataset?.focusKey;
       const nav = document.getElementById('settings-nav');
@@ -499,6 +513,181 @@
       pane.appendChild(list);
     }
 
+    // Appearance > Sidebar Color. The wheel gives hue (angle) and saturation (distance from the centre);
+    // the slider gives brightness (HSV value). Dragging previews the colour on the sidebar at once and
+    // saves it when the mouse is released, so the settings are not rewritten on every move.
+    const SIDEBAR_DEFAULT = '#101b3a';
+    const WHEEL = 220;
+    let wheelDragging = false;
+
+    function hexToHsv(hex) {
+      const n = parseInt(hex.slice(1), 16);
+      const r = ((n >> 16) & 255) / 255;
+      const g = ((n >> 8) & 255) / 255;
+      const b = (n & 255) / 255;
+      const max = Math.max(r, g, b);
+      const d = max - Math.min(r, g, b);
+      let h = 0;
+      if (d) {
+        if (max === r) h = (((g - b) / d) % 6) * 60;
+        else if (max === g) h = ((b - r) / d + 2) * 60;
+        else h = ((r - g) / d + 4) * 60;
+        if (h < 0) h += 360;
+      }
+      return { h, s: max ? d / max : 0, v: max };
+    }
+
+    function hsvToRgb(h, s, v) {
+      const c = v * s;
+      const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+      const m = v - c;
+      const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+      return [r + m, g + m, b + m].map((k) => Math.round(k * 255));
+    }
+
+    function hsvToHex(h, s, v) {
+      return '#' + hsvToRgb(h, s, v).map((k) => k.toString(16).padStart(2, '0')).join('');
+    }
+
+    function renderSidebarColor(state, pane) {
+      const current = state.settings.sidebarColor || SIDEBAR_DEFAULT;
+      const row = el('div', 'setting');
+      const text = el('div', 'text');
+      text.appendChild(el('div', 'name', 'Sidebar Color'));
+      text.appendChild(el('div', 'desc', 'The colour of the sidebar. Drag on the wheel for the colour and use Brightness for how light or dark it is. Very light colours make the white letters on the account buttons hard to read.'));
+      row.appendChild(text);
+
+      const box = el('div', 'colorpick');
+      const canvas = el('canvas', 'wheel');
+      canvas.width = canvas.height = WHEEL;
+      canvas.setAttribute('role', 'img');
+      canvas.setAttribute('aria-label', 'Colour wheel');
+      canvas.dataset.focusKey = 'color:wheel';
+      const ctx = canvas.getContext('2d');
+      const c = WHEEL / 2;
+      const R = c - 1;
+
+      const controls = el('div', 'controls');
+      const slider = el('input');
+      slider.type = 'range';
+      slider.min = '0';
+      slider.max = '100';
+      slider.setAttribute('aria-label', 'Brightness');
+      slider.dataset.focusKey = 'color:brightness';
+      const swatch = el('span', 'swatch');
+      swatch.setAttribute('aria-hidden', 'true');
+      controls.append(slider, swatch);
+
+      const hexBox = el('input', 'hex');
+      hexBox.type = 'text';
+      hexBox.maxLength = 7;
+      hexBox.spellcheck = false;
+      hexBox.setAttribute('aria-label', 'Colour as hex');
+      hexBox.dataset.focusKey = 'color:hex';
+
+      const reset = el('button', 'action', 'Reset to Default');
+      reset.dataset.focusKey = 'color:reset';
+      reset.disabled = current === SIDEBAR_DEFAULT;
+
+      let { h, s, v } = hexToHsv(current);
+      slider.value = String(Math.round(v * 100));
+
+      function paint() {
+        const image = ctx.createImageData(WHEEL, WHEEL);
+        for (let y = 0; y < WHEEL; y++) {
+          for (let x = 0; x < WHEEL; x++) {
+            const dx = x + 0.5 - c;
+            const dy = y + 0.5 - c;
+            const d = Math.hypot(dx, dy);
+            if (d > R) continue; // outside the circle stays transparent
+            const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+            const [r, g, b] = hsvToRgb(angle < 0 ? angle + 360 : angle, Math.min(d / R, 1), v);
+            const i = (y * WHEEL + x) * 4;
+            image.data[i] = r;
+            image.data[i + 1] = g;
+            image.data[i + 2] = b;
+            image.data[i + 3] = 255;
+          }
+        }
+        ctx.clearRect(0, 0, WHEEL, WHEEL);
+        ctx.putImageData(image, 0, 0);
+        // Marker: where the current hue and saturation sit on the wheel.
+        const rad = (h * Math.PI) / 180;
+        const mx = c + Math.cos(rad) * s * R;
+        const my = c + Math.sin(rad) * s * R;
+        ctx.beginPath();
+        ctx.arc(mx, my, 7, 0, Math.PI * 2);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+        ctx.stroke();
+      }
+
+      // Show a colour everywhere the page shows it, without saving it yet.
+      function preview() {
+        const hex = hsvToHex(h, s, v);
+        document.documentElement.style.setProperty('--rail', hex);
+        swatch.style.background = hex;
+        hexBox.value = hex;
+        reset.disabled = hex === SIDEBAR_DEFAULT;
+        return hex;
+      }
+
+      const save = () => window.mailbox.setSetting('sidebarColor', hsvToHex(h, s, v));
+
+      // The wheel: the pointer is captured, so a drag that leaves the wheel still tracks.
+      const pick = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const x = ((e.clientX - rect.left) * WHEEL) / rect.width - c;
+        const y = ((e.clientY - rect.top) * WHEEL) / rect.height - c;
+        const angle = (Math.atan2(y, x) * 180) / Math.PI;
+        h = angle < 0 ? angle + 360 : angle;
+        s = Math.min(Math.hypot(x, y) / R, 1);
+        paint();
+        preview();
+      };
+      canvas.onpointerdown = (e) => {
+        wheelDragging = true;
+        canvas.setPointerCapture(e.pointerId);
+        pick(e);
+      };
+      canvas.onpointermove = (e) => {
+        if (wheelDragging) pick(e);
+      };
+      const release = (e) => {
+        if (!wheelDragging) return;
+        wheelDragging = false;
+        if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+        save();
+      };
+      canvas.onpointerup = release;
+      canvas.onpointercancel = release;
+
+      slider.oninput = () => {
+        v = Number(slider.value) / 100;
+        paint();
+        preview();
+      };
+      slider.onchange = save;
+
+      hexBox.onchange = () => {
+        const typed = hexBox.value.trim();
+        const match = /^#?([0-9a-f]{6})$/i.exec(typed);
+        if (match) window.mailbox.setSetting('sidebarColor', `#${match[1].toLowerCase()}`);
+        else hexBox.value = hsvToHex(h, s, v); // not a colour: put back the last good one
+      };
+
+      reset.onclick = () => window.mailbox.setSetting('sidebarColor', SIDEBAR_DEFAULT);
+
+      box.append(canvas, controls, hexBox, reset);
+      row.appendChild(box);
+      pane.appendChild(row);
+      paint();
+      preview();
+    }
+
     // Updates: what the last check found, and the one thing to do next.
     function renderUpdateSettings(state, pane) {
       const u = state.update;
@@ -649,6 +838,10 @@
       document.body.classList.toggle('autohide', auto);
       document.body.classList.toggle('sidebar-hidden', auto && !state.settingsOpen && !revealed);
     }
+    // The sidebar colour is the rail colour, which the body and the account buttons' backdrop use.
+    function applySidebarColor(state) {
+      document.documentElement.style.setProperty('--rail', state.settings.sidebarColor || '#101b3a');
+    }
     function setRevealed(on) {
       if (revealed === on) return;
       revealed = on;
@@ -669,6 +862,7 @@
     function handle(state) {
       render(state);
       applySidebar(state);
+      applySidebarColor(state);
       if (state.total !== lastTotal) {
         lastTotal = state.total;
         drawOverlay(state.total);

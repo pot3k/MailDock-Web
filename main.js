@@ -793,6 +793,7 @@ function snapshot() {
       trayIcon: settings.trayIcon,
       unreadBadges: settings.unreadBadges,
       autoHideSidebar: settings.autoHideSidebar,
+      sidebarColor: SIDEBAR_COLOR.test(settings.sidebarColor) ? settings.sidebarColor : DEFAULT_SIDEBAR_COLOR,
       taskbarBadge: settings.taskbarBadge,
       notifications: settings.notifications,
       notifyMode: settings.notifyMode,
@@ -832,6 +833,7 @@ const settings = {
   trayIcon: true,
   unreadBadges: true, // the account buttons in the sidebar
   autoHideSidebar: true, // the sidebar hides until the pointer reaches the window's left edge (see sidebarShown)
+  sidebarColor: '#101b3a', // the sidebar's background, as #rrggbb (see setSidebarColor)
   taskbarBadge: true, // the total on the taskbar icon (the dock or launcher elsewhere)
   menuBar: true, // shown until the user presses Alt, which toggles it
 };
@@ -996,6 +998,17 @@ function setAutoHideSidebar(on) {
   settings.autoHideSidebar = Boolean(on);
   saveSettings();
   layoutActive();
+  pushState();
+}
+
+// The sidebar's background colour, chosen with the colour wheel in Settings > Appearance. Only #rrggbb is
+// accepted, so a bad value from settings.json or the page falls back to the default navy.
+const SIDEBAR_COLOR = /^#[0-9a-f]{6}$/;
+const DEFAULT_SIDEBAR_COLOR = '#101b3a';
+function setSidebarColor(value) {
+  const color = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  settings.sidebarColor = SIDEBAR_COLOR.test(color) ? color : DEFAULT_SIDEBAR_COLOR;
+  saveSettings();
   pushState();
 }
 
@@ -1481,6 +1494,7 @@ ipcMain.on('settings:set', (e, key, value) => {
   else if (key === 'trayIcon') setTrayIcon(value);
   else if (key === 'unreadBadges') setUnreadBadges(value);
   else if (key === 'autoHideSidebar') setAutoHideSidebar(value);
+  else if (key === 'sidebarColor') setSidebarColor(value);
   else if (key === 'taskbarBadge') setSetting('taskbarBadge', value);
   else if (key === 'notifications') setSetting('notifications', value);
   else if (key === 'notifyMode') setNotifyMode(value);
